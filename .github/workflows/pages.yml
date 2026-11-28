@@ -35,7 +35,7 @@ jobs:
           mkdir -p _site
           cp -r webapp/. _site/
           python3 scripts/build_pages_blyg.py _site \
-            --base "https://ananthsridhar281.github.io/blygger-reference-client"
+            --base "https://ananth1100.github.io/blygger-reference-client"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
