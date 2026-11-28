@@ -18,10 +18,18 @@ class Reconciler:
         self.archive = archive
 
     def _state_from_item(self, item):
-        return {"version": item.version, "content_hash": item.content_hash,
-                "kind": item.kind, "updated": item.updated,
-                "content_md": item.content_md, "content_html": item.content_html,
-                "page": item.page}
+        state = {"version": item.version, "content_hash": item.content_hash,
+                 "kind": item.kind, "updated": item.updated,
+                 "content_md": item.content_md, "content_html": item.content_html,
+                 "page": item.page}
+        # carry L2 provenance so reader clients can surface stub/fork/generated
+        if item.stub_of is not None:
+            state["stub_of"] = item.stub_of
+        if item.forked_from is not None:
+            state["forked_from"] = item.forked_from
+        if item.generated is not None:
+            state["generated"] = item.generated
+        return state
 
     def _advance(self, origin, item, result):
         """Apply one fetched document to state under the §13.3 rules."""
