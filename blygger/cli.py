@@ -281,6 +281,53 @@ def cmd_demo(args) -> int:
     print("  reader archive state:")
     _print_subscription_state(archive, sub.origin)
 
+    # ---- L2 studio-feature port: a neighbouring blyg we interact with ----
+    from .ai.provider import FakeProvider
+    from .webmention import send as wm_send
+
+    nbr_store_dir = Path(tempfile.mkdtemp(prefix="blyg-nbr-store-"))
+    nbr_out_dir = Path(tempfile.mkdtemp(prefix="blyg-nbr-out-"))
+    nbr_origin = "https://neighbour.example/blyg/"
+    print("\n== 4. a neighbouring blyg (so we have someone to reference) ==")
+    nstore = Store(nbr_store_dir)
+    nstore.set_manifest_meta({"title": "Neighbour", "site": nbr_origin,
+                              "author": {"name": "Grace Hopper"}})
+    nstudio = Studio(nstore, origin=nbr_origin)
+    n1 = nstudio.publish_fragment("A neighbour's fragment worth quoting across origins.")
+    emit_surface(nstore, nbr_out_dir, origin=nbr_origin, generator=GENERATOR,
+                 updated=_now_iso())
+    print(f"  neighbour published n1={n1} and emitted at {nbr_origin}")
+
+    print("\n== 5. L2 authoring against the neighbour ==")
+    # a transport that can resolve the neighbour origin for cross-origin baking
+    nbr_transport = FsTransport(nbr_origin, nbr_out_dir)
+    studio2 = Studio(store, origin=origin, transport=nbr_transport,
+                     ai=FakeProvider("## On turbofans\n\nA drafted thought the author kept."))
+    ref = {"origin": nbr_origin, "id": n1}
+    stub_id = studio2.publish_stub(ref, note="pointing at a neighbour")
+    fork_id = studio2.publish_fork(ref, "My own take, branched from the neighbour.")
+    xthread = studio2.publish_thread(
+        f"Quoting across origins:\n\n![[{nbr_origin}{n1}]]\n\n— baked right in.")
+    draft = studio2.ai_draft("write a short note about turbofans")
+    ai_id = studio2.publish_fragment(draft, generated={"model": studio2.ai.model, "sources": []})
+    print(f"  stub   {stub_id}  -> {nbr_origin}{n1}")
+    print(f"  fork   {fork_id}  <- {nbr_origin}{n1}")
+    print(f"  thread {xthread}  (cross-origin transclusion, baked)")
+    print(f"  ai     {ai_id}  (advisory draft, Generated provenance recorded)")
+
+    print("\n== 6. re-emit; L2 fields land in the static surface ==")
+    emit_surface(store, out_dir, origin=origin, generator=GENERATOR, updated=_now_iso())
+    stub_doc = json.loads((out_dir / "items" / f"{stub_id}.json").read_text())
+    xthread_doc = json.loads((out_dir / "items" / f"{xthread}.json").read_text())
+    print(f"  {stub_id}.json  stub_of -> {stub_doc['stub_of']['origin']}{stub_doc['stub_of']['id']}")
+    baked = "neighbour's fragment worth quoting" in xthread_doc["content_html"]
+    print(f"  {xthread}.json  remote content baked into content_html: {baked}")
+
+    print("\n== 7. webmention: who would we notify? ==")
+    targets = wm_send.outbound_targets(stub_doc)
+    for _o, url in targets:
+        print(f"  would POST source/target to the endpoint discovered at {url}")
+
     print("\nDemo complete. To try the HTTP path yourself:")
     print(f"  blygger serve {out_dir} --port 8017")
     print(f"  blygger read http://127.0.0.1:8017/")
