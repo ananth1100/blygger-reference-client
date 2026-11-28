@@ -33,6 +33,10 @@ def _public_item_dict(origin, item_id, rec, author):
     }
     if rec["authored_kind"] == "thread":
         d["transclusions"] = latest.get("transclusions", []) if latest["kind"] != "withdrawn" else []
+    if latest.get("stub_of") is not None:
+        d["stub_of"] = latest["stub_of"]
+    if latest.get("forked_from") is not None:
+        d["forked_from"] = latest["forked_from"]
     return d
 
 

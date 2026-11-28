@@ -31,7 +31,8 @@ class Studio:
             return latest["version"], latest["content_html"]
         return resolve
 
-    def _append(self, item_id, kind, content_md, note, media=None, transclusions=None):
+    def _append(self, item_id, kind, content_md, note, media=None, transclusions=None,
+                stub_of=None, forked_from=None):
         rec = self.store.get_item(item_id)
         next_version = (rec["versions"][-1]["version"] + 1) if rec["versions"] else 1
         at = timefmt.to_iso(self.clock())
@@ -46,8 +47,18 @@ class Studio:
             record["content_html"] = ""
         if kind == "thread":
             record["transclusions"] = transclusions or []
+        if stub_of is not None:
+            record["stub_of"] = stub_of
+        if forked_from is not None:
+            record["forked_from"] = forked_from
         self.store.add_version(item_id, record)
         return next_version
+
+    @staticmethod
+    def _check_ref(ref):
+        if not isinstance(ref, dict) or not ref.get("origin") or not ref.get("id"):
+            raise PublishError("target_ref needs at least origin and id")
+        return dict(ref)
 
     def _render(self, item_id, kind, content_md):
         if kind == "thread":
@@ -76,6 +87,23 @@ class Studio:
             "content_hash": hashing.content_hash(content_md), "media": [],
             "transclusions": trans,
         })
+        return item_id
+
+    def publish_stub(self, target_ref: dict, note=None) -> str:
+        """Publish a stub item that points at another blyg's item (L2 stub_of)."""
+        ref = self._check_ref(target_ref)
+        item_id = ids.new_id()
+        self.store.create_item(item_id, "fragment", timefmt.to_iso(self.clock()))
+        self._append(item_id, "fragment", "", note=note, stub_of=ref)
+        return item_id
+
+    def publish_fork(self, target_ref: dict, content_md: str, media=None) -> str:
+        """Publish a fork: new content branched from another blyg's item (L2 forked_from)."""
+        ref = self._check_ref(target_ref)
+        item_id = ids.new_id()
+        self.store.create_item(item_id, "fragment", timefmt.to_iso(self.clock()))
+        self._append(item_id, "fragment", content_md, note=None, media=media,
+                     forked_from=ref)
         return item_id
 
     def edit(self, item_id: str, content_md: str, note=None, media=None) -> int:
