@@ -72,5 +72,30 @@ class TestFork(unittest.TestCase):
         self.assertIn("my take", item.content_html)
 
 
+class TestManifestWebmention(unittest.TestCase):
+    def test_manifest_advertises_webmention_endpoint(self):
+        store = Store(Path(tempfile.mkdtemp()))
+        store.set_manifest_meta({"title": "T", "site": "https://me.example/blyg/",
+                                 "webmention": "https://me.example/wm"})
+        Studio(store, origin="https://me.example/blyg/", clock=Clock()) \
+            .publish_fragment("x")
+        out = Path(tempfile.mkdtemp())
+        emit(store, out, origin="https://me.example/blyg/", generator="g",
+             updated="2026-01-01T12:00:00Z")
+        manifest = __import__("json").loads((out / "blyg.json").read_text())
+        self.assertEqual(manifest["webmention"], "https://me.example/wm")
+
+    def test_manifest_omits_webmention_when_unset(self):
+        store = Store(Path(tempfile.mkdtemp()))
+        store.set_manifest_meta({"title": "T", "site": "https://me.example/blyg/"})
+        Studio(store, origin="https://me.example/blyg/", clock=Clock()) \
+            .publish_fragment("x")
+        out = Path(tempfile.mkdtemp())
+        emit(store, out, origin="https://me.example/blyg/", generator="g",
+             updated="2026-01-01T12:00:00Z")
+        manifest = __import__("json").loads((out / "blyg.json").read_text())
+        self.assertNotIn("webmention", manifest)
+
+
 if __name__ == "__main__":
     unittest.main()

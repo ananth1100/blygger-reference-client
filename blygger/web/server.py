@@ -160,11 +160,33 @@ class Handler(BaseHTTPRequestHandler):
         return self._html("<h2>Not found</h2>", status=404)
 
     # -- POST (studio mutations; PRG pattern) --
+    def _plain(self, body: str, status=200):
+        data = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_POST(self):
         path = urlsplit(self.path).path
         store = Store(self.config.store_dir)
         studio = Studio(store, origin=self.config.origin)
         form = self._form()
+
+        if path == "/webmention":
+            # W3C webmention receiver: verify the source references the target,
+            # then persist. Unlike a static host, the live server CAN receive.
+            from ..webmention import receive, mentions
+            source, target = form.get("source"), form.get("target")
+            if not source or not target:
+                return self._plain("source and target are required", status=400)
+            rec = receive.verify(HttpTransport(generator=GENERATOR), source, target)
+            if not rec["verified"]:
+                return self._plain(f"rejected: {rec['error']}", status=400)
+            mentions.record(self.config.store_dir, rec)
+            return self._plain("accepted", status=202)
+
         try:
             if path == "/studio/publish-fragment":
                 studio.publish_fragment(form.get("text", ""))

@@ -53,6 +53,8 @@ def cmd_init(args) -> int:
     meta = {"title": args.title or "", "site": args.site or ""}
     if args.author:
         meta["author"] = {"name": args.author}
+    if args.webmention:
+        meta["webmention"] = args.webmention
     store.set_manifest_meta(meta)
     print(f"Initialized blyg store at {args.store}")
     print(f"  title:  {meta['title']!r}")
@@ -296,6 +298,8 @@ def build_parser() -> argparse.ArgumentParser:
     pi.add_argument("--title", default="")
     pi.add_argument("--author", default="")
     pi.add_argument("--site", default="")
+    pi.add_argument("--webmention", default="",
+                    help="webmention receiver endpoint to advertise in the manifest")
     pi.set_defaults(func=cmd_init)
 
     pp = sub.add_parser("publish", help="publish a fragment or thread")

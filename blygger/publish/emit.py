@@ -169,6 +169,8 @@ def emit(store, out_dir, origin, generator, updated):
                 "updated": updated}
     if blogroll_key:
         manifest["blogroll"] = blogroll_key
+    if meta.get("webmention"):
+        manifest["webmention"] = meta["webmention"]
     (out / "blyg.json").write_text(json.dumps(manifest, indent=2, sort_keys=True), "utf-8")
 
     # --- index + feed ---

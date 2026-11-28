@@ -105,5 +105,72 @@ class TestReceiveVerify(unittest.TestCase):
         self.assertFalse(rec["verified"])
 
 
+class TestReceiveEndpoint(unittest.TestCase):
+    """The live web server CAN receive webmentions (a static host cannot)."""
+
+    def setUp(self):
+        import tempfile, threading, functools
+        from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+        from pathlib import Path
+        from blygger.web.server import WebConfig, make_server
+
+        self._threads = []
+        # receiver (the web server under test)
+        d = Path(tempfile.mkdtemp())
+        self.store_dir = d / "store"
+        self.config = WebConfig(store_dir=self.store_dir, site_dir=d / "site",
+                                origin="https://me.example/blyg/", archive_dir=d / "arch")
+        self.server = make_server(self.config, port=0)
+        self.port = self.server.server_address[1]
+        t = threading.Thread(target=self.server.serve_forever, daemon=True)
+        t.start(); self._threads.append(t)
+
+        # a separate host serving the "source" documents
+        self.srcroot = Path(tempfile.mkdtemp())
+        (self.srcroot / "items").mkdir(parents=True)
+        h = functools.partial(SimpleHTTPRequestHandler, directory=str(self.srcroot))
+        self.srcsrv = ThreadingHTTPServer(("127.0.0.1", 0), h)
+        self.srcport = self.srcsrv.server_address[1]
+        t2 = threading.Thread(target=self.srcsrv.serve_forever, daemon=True)
+        t2.start(); self._threads.append(t2)
+
+    def tearDown(self):
+        self.server.shutdown(); self.server.server_close()
+        self.srcsrv.shutdown(); self.srcsrv.server_close()
+
+    def _write_source(self, name, doc):
+        (self.srcroot / "items" / name).write_text(json.dumps(doc), "utf-8")
+        return f"http://127.0.0.1:{self.srcport}/items/{name}"
+
+    def _post_wm(self, source, target):
+        import urllib.request, urllib.parse, urllib.error
+        body = urllib.parse.urlencode({"source": source, "target": target}).encode()
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/webmention",
+                                     data=body, method="POST")
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    def test_accepts_verified_mention(self):
+        from blygger.webmention import mentions
+        target = "https://me.example/blyg/items/" + MY_ID + ".json"
+        source = self._write_source("s.json", {"stub_of": {"origin": "https://me.example/blyg/",
+                                                            "id": MY_ID}})
+        self.assertEqual(self._post_wm(source, target), 202)
+        recs = mentions.load(self.store_dir)
+        self.assertEqual(len(recs), 1)
+        self.assertTrue(recs[0]["verified"])
+
+    def test_rejects_unreferenced_mention(self):
+        target = "https://me.example/blyg/items/" + MY_ID + ".json"
+        source = self._write_source("u.json", {"content_md": "unrelated"})
+        self.assertEqual(self._post_wm(source, target), 400)
+
+    def test_missing_params_rejected(self):
+        self.assertEqual(self._post_wm("", ""), 400)
+
+
 if __name__ == "__main__":
     unittest.main()
