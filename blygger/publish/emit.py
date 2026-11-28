@@ -37,6 +37,8 @@ def _public_item_dict(origin, item_id, rec, author):
         d["stub_of"] = latest["stub_of"]
     if latest.get("forked_from") is not None:
         d["forked_from"] = latest["forked_from"]
+    if latest.get("generated") is not None:
+        d["generated"] = latest["generated"]
     return d
 
 

@@ -29,12 +29,14 @@ def _trans_dict(t):
 
 
 class Studio:
-    def __init__(self, store, origin: str, author=None, clock=_now_utc, transport=None):
+    def __init__(self, store, origin: str, author=None, clock=_now_utc, transport=None,
+                 ai=None):
         self.store = store
         self.origin = origin
         self.author = author
         self.clock = clock
         self.transport = transport      # optional: enables cross-origin transclusion
+        self.ai = ai                    # optional AIProvider: advisory drafting only
 
     # ---- resolver used by thread baking (own-origin + optional cross-origin) ----
     def _resolver(self, publishing_id):
@@ -72,7 +74,7 @@ class Studio:
         return version, doc.get("content_html", "")
 
     def _append(self, item_id, kind, content_md, note, media=None, transclusions=None,
-                stub_of=None, forked_from=None):
+                stub_of=None, forked_from=None, generated=None):
         rec = self.store.get_item(item_id)
         next_version = (rec["versions"][-1]["version"] + 1) if rec["versions"] else 1
         at = timefmt.to_iso(self.clock())
@@ -91,6 +93,8 @@ class Studio:
             record["stub_of"] = stub_of
         if forked_from is not None:
             record["forked_from"] = forked_from
+        if generated is not None:
+            record["generated"] = generated
         self.store.add_version(item_id, record)
         return next_version
 
@@ -107,11 +111,20 @@ class Studio:
         from ..core.markdown import render
         return render(content_md)
 
+    # ---- AI assist (advisory only — never publishes) ----
+    def ai_draft(self, prompt: str, *, system=None, max_tokens: int = 1024) -> str:
+        if self.ai is None:
+            raise PublishError("no AI provider configured on this Studio")
+        return self.ai.draft(prompt, system=system, max_tokens=max_tokens)
+
     # ---- public operations ----
-    def publish_fragment(self, content_md: str, media=None) -> str:
+    def publish_fragment(self, content_md: str, media=None, generated=None) -> str:
         item_id = ids.new_id()
         self.store.create_item(item_id, "fragment", timefmt.to_iso(self.clock()))
-        self._append(item_id, "fragment", content_md, note=None, media=media)
+        if generated is not None and "at" not in generated:
+            generated = {**generated, "at": timefmt.to_iso(self.clock())}
+        self._append(item_id, "fragment", content_md, note=None, media=media,
+                     generated=generated)
         return item_id
 
     def publish_thread(self, content_md: str) -> str:
