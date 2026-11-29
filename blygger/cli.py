@@ -53,6 +53,8 @@ def cmd_init(args) -> int:
     meta = {"title": args.title or "", "site": args.site or ""}
     if args.author:
         meta["author"] = {"name": args.author}
+    if args.webmention:
+        meta["webmention"] = args.webmention
     store.set_manifest_meta(meta)
     print(f"Initialized blyg store at {args.store}")
     print(f"  title:  {meta['title']!r}")
@@ -177,6 +179,68 @@ def cmd_web(args) -> int:
     return serve(config, host=args.host, port=args.port)
 
 
+def _target_ref(args) -> dict:
+    ref = {"origin": args.origin_ref, "id": args.id}
+    if getattr(args, "version", None) is not None:
+        ref["version"] = args.version
+    return ref
+
+
+def cmd_stub(args) -> int:
+    store = Store(Path(args.store))
+    try:
+        item_id = _studio(store).publish_stub(_target_ref(args), note=args.note)
+    except PublishError as e:
+        print(f"stub error: {e}", file=sys.stderr)
+        return 1
+    print(f"published stub {item_id} -> {args.origin_ref}{args.id}")
+    return 0
+
+
+def cmd_fork(args) -> int:
+    store = Store(Path(args.store))
+    try:
+        item_id = _studio(store).publish_fork(_target_ref(args), args.content)
+    except PublishError as e:
+        print(f"fork error: {e}", file=sys.stderr)
+        return 1
+    print(f"published fork {item_id} <- {args.origin_ref}{args.id}")
+    return 0
+
+
+def cmd_webmention(args) -> int:
+    from .webmention import send as wm_send
+    doc_path = Path(args.site) / "items" / f"{args.id}.json"
+    if not doc_path.is_file():
+        print(f"no emitted item doc at {doc_path}", file=sys.stderr)
+        return 1
+    item_doc = json.loads(doc_path.read_text("utf-8"))
+    source_url = f"{args.origin}items/{args.id}.json"
+    transport = HttpTransport(generator=GENERATOR)
+    results = wm_send.send(transport, source_url, item_doc)
+    if not results:
+        print("no outbound cross-origin references to notify")
+        return 0
+    for r in results:
+        status = f"ok {r['status']}" if r["ok"] else f"FAILED ({r['error'] or r['status']})"
+        print(f"  {r['target']} -> {r['endpoint']}: {status}")
+    return 0
+
+
+def cmd_ai(args) -> int:
+    from .ai.claude import ClaudeProvider
+    try:
+        provider = ClaudeProvider(model=args.model)
+    except ValueError as e:
+        print(f"ai error: {e}", file=sys.stderr)
+        return 1
+    suggestion = provider.draft(args.prompt, system=args.system)
+    print(suggestion)
+    print("\n# (advisory only — review, then publish with `blygger publish` if you like it)",
+          file=sys.stderr)
+    return 0
+
+
 def cmd_demo(args) -> int:
     store_dir = Path(tempfile.mkdtemp(prefix="blyg-store-"))
     out_dir = Path(tempfile.mkdtemp(prefix="blyg-out-"))
@@ -217,6 +281,53 @@ def cmd_demo(args) -> int:
     print("  reader archive state:")
     _print_subscription_state(archive, sub.origin)
 
+    # ---- L2 studio-feature port: a neighbouring blyg we interact with ----
+    from .ai.provider import FakeProvider
+    from .webmention import send as wm_send
+
+    nbr_store_dir = Path(tempfile.mkdtemp(prefix="blyg-nbr-store-"))
+    nbr_out_dir = Path(tempfile.mkdtemp(prefix="blyg-nbr-out-"))
+    nbr_origin = "https://neighbour.example/blyg/"
+    print("\n== 4. a neighbouring blyg (so we have someone to reference) ==")
+    nstore = Store(nbr_store_dir)
+    nstore.set_manifest_meta({"title": "Neighbour", "site": nbr_origin,
+                              "author": {"name": "Grace Hopper"}})
+    nstudio = Studio(nstore, origin=nbr_origin)
+    n1 = nstudio.publish_fragment("A neighbour's fragment worth quoting across origins.")
+    emit_surface(nstore, nbr_out_dir, origin=nbr_origin, generator=GENERATOR,
+                 updated=_now_iso())
+    print(f"  neighbour published n1={n1} and emitted at {nbr_origin}")
+
+    print("\n== 5. L2 authoring against the neighbour ==")
+    # a transport that can resolve the neighbour origin for cross-origin baking
+    nbr_transport = FsTransport(nbr_origin, nbr_out_dir)
+    studio2 = Studio(store, origin=origin, transport=nbr_transport,
+                     ai=FakeProvider("## On turbofans\n\nA drafted thought the author kept."))
+    ref = {"origin": nbr_origin, "id": n1}
+    stub_id = studio2.publish_stub(ref, note="pointing at a neighbour")
+    fork_id = studio2.publish_fork(ref, "My own take, branched from the neighbour.")
+    xthread = studio2.publish_thread(
+        f"Quoting across origins:\n\n![[{nbr_origin}{n1}]]\n\n— baked right in.")
+    draft = studio2.ai_draft("write a short note about turbofans")
+    ai_id = studio2.publish_fragment(draft, generated={"model": studio2.ai.model, "sources": []})
+    print(f"  stub   {stub_id}  -> {nbr_origin}{n1}")
+    print(f"  fork   {fork_id}  <- {nbr_origin}{n1}")
+    print(f"  thread {xthread}  (cross-origin transclusion, baked)")
+    print(f"  ai     {ai_id}  (advisory draft, Generated provenance recorded)")
+
+    print("\n== 6. re-emit; L2 fields land in the static surface ==")
+    emit_surface(store, out_dir, origin=origin, generator=GENERATOR, updated=_now_iso())
+    stub_doc = json.loads((out_dir / "items" / f"{stub_id}.json").read_text())
+    xthread_doc = json.loads((out_dir / "items" / f"{xthread}.json").read_text())
+    print(f"  {stub_id}.json  stub_of -> {stub_doc['stub_of']['origin']}{stub_doc['stub_of']['id']}")
+    baked = "neighbour's fragment worth quoting" in xthread_doc["content_html"]
+    print(f"  {xthread}.json  remote content baked into content_html: {baked}")
+
+    print("\n== 7. webmention: who would we notify? ==")
+    targets = wm_send.outbound_targets(stub_doc)
+    for _o, url in targets:
+        print(f"  would POST source/target to the endpoint discovered at {url}")
+
     print("\nDemo complete. To try the HTTP path yourself:")
     print(f"  blygger serve {out_dir} --port 8017")
     print(f"  blygger read http://127.0.0.1:8017/")
@@ -234,6 +345,8 @@ def build_parser() -> argparse.ArgumentParser:
     pi.add_argument("--title", default="")
     pi.add_argument("--author", default="")
     pi.add_argument("--site", default="")
+    pi.add_argument("--webmention", default="",
+                    help="webmention receiver endpoint to advertise in the manifest")
     pi.set_defaults(func=cmd_init)
 
     pp = sub.add_parser("publish", help="publish a fragment or thread")
@@ -281,6 +394,37 @@ def build_parser() -> argparse.ArgumentParser:
     pweb.add_argument("--port", type=int, default=8000)
     pweb.add_argument("--host", default="127.0.0.1")
     pweb.set_defaults(func=cmd_web)
+
+    pst = sub.add_parser("stub", help="publish a stub referencing another blyg's item")
+    pst.add_argument("store")
+    pst.add_argument("--origin-ref", required=True, dest="origin_ref",
+                     help="target blyg origin, e.g. https://other/blyg/")
+    pst.add_argument("--id", required=True, help="target item id (26 chars)")
+    pst.add_argument("--version", type=int, default=None)
+    pst.add_argument("--note", default=None)
+    pst.set_defaults(func=cmd_stub)
+
+    pfk = sub.add_parser("fork", help="publish a fork branched from another blyg's item")
+    pfk.add_argument("store")
+    pfk.add_argument("--origin-ref", required=True, dest="origin_ref")
+    pfk.add_argument("--id", required=True)
+    pfk.add_argument("--version", type=int, default=None)
+    pfk.add_argument("--content", required=True, metavar="MARKDOWN")
+    pfk.set_defaults(func=cmd_fork)
+
+    pwm = sub.add_parser("webmention", help="send webmentions for an emitted item")
+    pwm.add_argument("site", help="emitted static-site dir (holds items/<id>.json)")
+    pwm.add_argument("id", help="item id to notify references for")
+    pwm.add_argument("--origin", required=True, help="this blyg's origin URL")
+    pwm.set_defaults(func=cmd_webmention)
+
+    pai = sub.add_parser("ai", help="AI-assisted drafting (advisory; never publishes)")
+    ai_sub = pai.add_subparsers(dest="ai_command", required=True)
+    pad = ai_sub.add_parser("draft", help="draft content_md from a prompt")
+    pad.add_argument("prompt")
+    pad.add_argument("--system", default=None)
+    pad.add_argument("--model", default="claude-opus-4-8")
+    pad.set_defaults(func=cmd_ai)
 
     pd = sub.add_parser("demo", help="run an end-to-end round-trip demo")
     pd.set_defaults(func=cmd_demo)

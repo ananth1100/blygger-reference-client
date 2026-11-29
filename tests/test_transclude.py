@@ -5,7 +5,7 @@ from blygger.core.errors import PublishError
 
 FID = "7c9wk2mhq0v3xj8tn5rzfd41bg"
 
-def resolver(id):
+def resolver(id, origin=None, selector=None):
     if id == FID:
         return (3, "<p>quoted</p>")
     raise PublishError(f"unknown {id}")
@@ -34,7 +34,7 @@ class TestTransclude(unittest.TestCase):
 
     def test_order_preserved(self):
         second = "1vgtgz0gq5b2c9k7d3m8r4n6xy"
-        def r2(id):
+        def r2(id, origin=None, selector=None):
             return {FID: (3, "<p>a</p>"), second: (1, "<p>b</p>")}[id]
         _, trans = bake(f"![[{FID}]]\n\n![[{second}]]", r2)
         self.assertEqual([t.id for t in trans], [FID, second])

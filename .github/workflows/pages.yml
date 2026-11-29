@@ -1,10 +1,12 @@
-name: Deploy web app to GitHub Pages
+name: Deploy web app + blyg to GitHub Pages
 
 on:
   push:
     branches: [main]
     paths:
       - "webapp/**"
+      - "blygger/**"
+      - "scripts/build_pages_blyg.py"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -25,9 +27,18 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Assemble site (webapp at root + emitted blyg at /blyg/ and /neighbour/)
+        run: |
+          mkdir -p _site
+          cp -r webapp/. _site/
+          python3 scripts/build_pages_blyg.py _site \
+            --base "https://ananth1100.github.io/blygger-reference-client"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: webapp
+          path: _site
       - id: deployment
         uses: actions/deploy-pages@v4
